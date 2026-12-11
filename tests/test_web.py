@@ -138,21 +138,22 @@ def test_feedback_is_emailed(tmp_path, monkeypatch):
     sent = []
     done = threading.Event()
 
-    def fake_send(client_id, cache_file, to, subject, body, reply_to=None):
-        sent.append((client_id, to, subject, body, reply_to))
+    def fake_send(key, sender, to, subject, body, text, reply_to=None):
+        sent.append((key, sender, to, subject, body, reply_to))
         done.set()
 
-    monkeypatch.setattr(web.mail, "send", fake_send)
+    monkeypatch.setattr(web.accounts, "resend", fake_send)
     client = TestClient(web.create_app(tmp_path, None, None))
     msg = {"message": "Super <b>site</b>\nmerci", "name": "Leo", "email": "leo@example.ch", "page": "/clubs"}
     assert client.post("/api/feedback", json=msg).status_code == 204
     assert not sent  # not configured: stored only
-    monkeypatch.setenv("MS_CLIENT_ID", "app")
+    monkeypatch.setenv("RESEND_API_KEY", "key")
+    monkeypatch.setenv("MAIL_FROM", "Tennis Radar <noreply@example.ch>")
     monkeypatch.setenv("FEEDBACK_MAIL_TO", "me@example.ch")
     assert client.post("/api/feedback", json=msg).status_code == 204
     assert done.wait(5)
-    client_id, to, subject, body, reply_to = sent[0]
-    assert (client_id, to, reply_to) == ("app", "me@example.ch", "leo@example.ch")
+    key, sender, to, subject, body, reply_to = sent[0]
+    assert (key, sender, to, reply_to) == ("key", "Tennis Radar <noreply@example.ch>", "me@example.ch", "leo@example.ch")
     assert subject == "Tennis Radar feedback: Super <b>site</b> merci"
     assert "Super &lt;b&gt;site&lt;/b&gt;" in body and "<b>site" not in body and "/clubs" in body  # the visitor's text escaped
 

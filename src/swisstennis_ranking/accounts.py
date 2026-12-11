@@ -21,6 +21,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -46,6 +47,7 @@ VISIT_GAP_HOURS = 6
 GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
 RESEND_URL = "https://api.resend.com/emails"
+EMAIL = re.compile(r"[^@\s<>\"]+@[^@\s<>\"]+\.[^@\s<>\"]+")
 # scrypt: 16 MiB of memory per hash
 SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 
@@ -378,12 +380,16 @@ def send_mail(api_key: str | None, sender: str, to: str, kind: str, url: str, la
         f"color:#fff;border-radius:6px;text-decoration:none'>{button}</a></p>"
         f"<p style='color:#666;font-size:13px'>{note}</p>"
     )
-    r = requests.post(
-        RESEND_URL,
-        timeout=20,
-        headers={"Authorization": f"Bearer {api_key}"},
-        json={"from": sender, "to": [to], "subject": subject, "html": body, "text": f"{intro}\n{url}\n\n{note}"},
-    )
+    resend(api_key, sender, to, subject, body, f"{intro}\n{url}\n\n{note}")
+
+
+def resend(api_key: str, sender: str, to: str, subject: str, html: str, text: str, reply_to: str | None = None) -> None:
+    """One email through Resend; `to`: one address or several separated by commas; `reply_to`
+    is used only when it looks like an address."""
+    message = {"from": sender, "to": [a.strip() for a in to.split(",") if a.strip()], "subject": subject, "html": html, "text": text}
+    if reply_to and EMAIL.fullmatch(reply_to.strip()):
+        message["reply_to"] = reply_to.strip()
+    r = requests.post(RESEND_URL, timeout=20, headers={"Authorization": f"Bearer {api_key}"}, json=message)
     if r.status_code == 429:
         raise MailQuota(f"Resend: {r.status_code} {r.text[:300]}")
     if r.status_code >= 300:

@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import accounts, evaluate, highlights, mail, ranking, stats, winprob
+from . import accounts, evaluate, highlights, ranking, stats, winprob
 from .perf import PerfLog
 from .tournaments import locate
 
@@ -818,13 +818,14 @@ class App:
             entry = {"time": datetime.now().isoformat(timespec="seconds"), **f.model_dump(exclude={"website"})}
             with open(self.data_dir / "feedback.jsonl", "a", encoding="utf-8") as out:
                 out.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        client_id, to = os.environ.get("MS_CLIENT_ID"), os.environ.get("FEEDBACK_MAIL_TO")
-        if client_id and to:  # told by email, without making the visitor wait
-            threading.Thread(target=self._mail_feedback, args=(client_id, to, entry), daemon=True).start()
+        key, sender, to = (os.environ.get(k) for k in ("RESEND_API_KEY", "MAIL_FROM", "FEEDBACK_MAIL_TO"))
+        if key and sender and to:  # told by email, without making the visitor wait
+            threading.Thread(target=self._mail_feedback, args=(key, sender, to, entry), daemon=True).start()
 
-    def _mail_feedback(self, client_id: str, to: str, entry: dict) -> None:
-        """The feedback by email (MS_CLIENT_ID, FEEDBACK_MAIL_TO; see mail.py); a failure is only
-        printed: the message is already in feedback.jsonl."""
+    def _mail_feedback(self, key: str, sender: str, to: str, entry: dict) -> None:
+        """The feedback by email (Resend: RESEND_API_KEY, MAIL_FROM, to FEEDBACK_MAIL_TO; replies
+        go to the visitor's address); a failure is only printed: the message is already in
+        feedback.jsonl."""
         rows = "".join(
             f"<tr><th align='left'>{label}</th><td>{html.escape(str(entry[k]))}</td></tr>"
             for k, label in (("name", "Name"), ("email", "Email"), ("page", "Page"), ("time", "Time"))
@@ -833,7 +834,8 @@ class App:
         body = f"<p style='white-space:pre-wrap'>{html.escape(entry['message'])}</p><table>{rows}</table>"
         first = " ".join(entry["message"].split())[:60]
         try:
-            mail.send(client_id, mail.cache_path(self.data_dir), to, f"Tennis Radar feedback: {first}", body, entry.get("email"))
+            text = "\n".join([entry["message"], ""] + [f"{k}: {entry[k]}" for k in ("name", "email", "page", "time") if entry.get(k)])
+            accounts.resend(key, sender, to, f"Tennis Radar feedback: {first}", body, text, entry.get("email"))
         except Exception as e:  # noqa: BLE001
             print(f"feedback email not sent: {e!r}", file=sys.stderr, flush=True)
 
@@ -2221,7 +2223,7 @@ def create_app(
     def address(request: Request, email: str) -> str:
         """The email, checked and lower case; counts against the email limits."""
         email = email.strip().lower()
-        if not mail.EMAIL.fullmatch(email):
+        if not accounts.EMAIL.fullmatch(email):
             raise HTTPException(400, "invalid email")
         app.login_mail_limit.hit(_ip(request))
         app.login_address_limit.hit(email)
@@ -2400,7 +2402,7 @@ def create_app(
         st = admin(request)
         same_site(request)
         email = email.strip().lower()
-        if not mail.EMAIL.fullmatch(email):
+        if not accounts.EMAIL.fullmatch(email):
             raise HTTPException(400, "invalid email")
         st.grant_full_access(email)
         return Response(status_code=204)
