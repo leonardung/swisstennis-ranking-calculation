@@ -4,12 +4,14 @@ import type { MyPlayer, User } from "../types";
 import { useAccount } from "../account";
 import { appConfig } from "../config";
 import { trackEvent } from "../analytics";
-import { navigate, playerHref, showModal, useAsync } from "../hooks";
+import { fmtDate } from "../format";
+import { navigate, playerHref, showModal, tournamentHref, useAsync } from "../hooks";
 import { useI18n } from "../i18n";
 import { AsyncStatus, Card, CategoryBadge, ClassChange, Delta, RankChange, Spinner } from "./common";
 import FullAccessCard from "./FullAccessCard";
 import { MatchTable } from "./MatchListDialog";
 import SearchBox from "./SearchBox";
+import { roundLabel } from "./tournamentUtil";
 
 const PASSWORD_MIN = 8; // accounts.PASSWORD_MIN
 
@@ -561,8 +563,8 @@ export function FavouriteButton({ id }: { id: number }) {
   );
 }
 
-/** Home page: my player ("me") above, then the favourites; official → today and their results
- * since the last visit. Signed out, an invitation to sign in. */
+/** Home page: my player ("me") above, then the favourites; official → today, their results
+ * of this and last week, their next matches. Signed out, an invitation to sign in. */
 export function MyPlayersCard() {
   const { t } = useI18n();
   const account = useAccount();
@@ -610,9 +612,9 @@ export function MyPlayersCard() {
   );
 }
 
-/** A player on the home page: category, C and rank official → today, the new results. */
+/** A player on the home page: category, C and rank official → today, the recent results, the next matches. */
 function MyPlayerRow({ p }: { p: MyPlayer }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <div className="my-player">
       <div className="my-player-head">
@@ -620,7 +622,9 @@ function MyPlayerRow({ p }: { p: MyPlayer }) {
           <strong>{p.name}</strong>
         </a>
         <ClassChange from={p.official?.class ?? p.today?.class} to={p.today?.class ?? p.official?.class} />
-        <span className="muted small my-player-n">{p.nMatches ? t("myPlayersMatches", { n: p.nMatches }) : t("myPlayersNoMatch")}</span>
+        <span className="muted small my-player-n">
+          {p.nMatches ? t("myPlayersMatches", { n: p.nMatches }) : p.next.length ? null : t("myPlayersNoMatch")}
+        </span>
       </div>
       <div className="my-player-values small">
         <span title={t("myPlayersSinceOfficial")}>
@@ -631,6 +635,24 @@ function MyPlayerRow({ p }: { p: MyPlayer }) {
         </span>
       </div>
       {p.matches.length > 0 && <MatchTable matches={p.matches} />}
+      {p.next.length > 0 && (
+        <ul className="my-player-next small">
+          {p.next.map((n, i) => (
+            <li key={i}>
+              <span className="muted">{t("myPlayersNext")}</span>{" "}
+              <span className="hl-who">
+                <a href={playerHref(n.opponent.id!)}>{n.opponent.name}</a>
+                <ClassChange from={n.opponent.class_official ?? n.opponent.class_today} to={n.opponent.class_today ?? n.opponent.class_official} />
+              </span>{" "}
+              <span className="muted">
+                · <a href={tournamentHref(n.tournament.id)}>{n.tournament.name}</a>
+                {n.round != null && <> · {roundLabel(n.round, t)}</>}
+                {n.date && <> · {fmtDate(n.date, locale)}</>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

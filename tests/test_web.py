@@ -422,7 +422,7 @@ def test_hidden_players_are_not_shown(tmp_path):
     # his results are gone from his opponents' matches (1 lost to him, 2 beat him), the others stay
     assert app.h2h(1, 3) == [] and app.h2h(2, 3) == [] and len(app.h2h(1, 2)) == 1
     assert 3 not in app.state.match_rows and sorted(matches.loc[app.state.match_rows[1], "adversaryPersonId"]) == [2, 4]
-    assert [p["id"] for p in app.my_players([3, 2], None, None)["players"]] == [2]
+    assert [p["id"] for p in app.my_players([3, 2], None)["players"]] == [2]
 
 
 def test_rankings_and_places_among_players_born_the_same_year(tmp_path):

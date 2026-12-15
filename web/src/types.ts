@@ -269,6 +269,8 @@ export interface ListedMatch {
   score: string;
   result: Result;
   how: How;
+  /** from a tournament draw, not yet among the official results (the home page's favourites) */
+  draw?: boolean;
 }
 
 export interface CareerWin {
@@ -642,12 +644,25 @@ export interface MyPlayer {
   me: boolean;
   official: { class: string | null; rank: number | null; C: number | null } | null;
   today: { W: number | null; C: number | null; rank: number | null; class: string | null } | null;
-  /** results since the previous visit, the latest first (at most 5; nMatches in all) */
+  /** results since `since`, the latest first (at most 5; nMatches in all): the official ones,
+   * then those of the draws not yet among them */
   matches: ListedMatch[];
   nMatches: number;
+  /** matches still to play in the draws against a known opponent, the earliest first */
+  next: NextMatch[];
+}
+
+export interface NextMatch {
+  /** null when the draw has no date */
+  date: string | null;
+  tournament: { id: number; name: string | null };
+  /** 1 = final; null in pools */
+  round: number | null;
+  opponent: OpponentRef;
 }
 
 export interface MyPlayers {
+  /** the Monday of the previous week */
   since: string;
   players: MyPlayer[];
 }

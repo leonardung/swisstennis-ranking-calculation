@@ -70,9 +70,8 @@ TOURNAMENT_LIMIT = 50
 TOURNAMENT_MAX_LIMIT = 200
 # "suggested" order: the weight of the field halves every SUGGESTED_HALF_KM from the player's club
 SUGGESTED_HALF_KM = 50
-# "My favourites" (an account's player and favourites): their results since the previous visit (on the first
-# one: of the last FAVOURITES_DAYS days), at most FAVOURITES_MATCHES each
-FAVOURITES_DAYS = 7
+# "My favourites" (an account's player and favourites): their results of the previous and the current week
+# (official, then the draws' not yet official), at most FAVOURITES_MATCHES each
 FAVOURITES_MATCHES = 5
 # account emails (verify, reset) per visitor (IP) and per address per hour; password and link
 # checks per visitor and per address per hour
@@ -618,6 +617,52 @@ def _in_range(t: Tournaments, level: pd.Series, events: pd.Series, strong: int, 
 def _played_by(draws: pd.DataFrame, pid: int) -> np.ndarray:
     """Mask of the draw rows where `pid` played (on either side)."""
     return draws[["a1", "a2", "b1", "b2"]].eq(pid).fillna(False).any(axis=1).to_numpy(bool)
+
+
+def _flipped(score: str) -> str:
+    """A draw score ("6-4 3-6", side a's games first) from side b's view ("4-6 6-3")."""
+    return " ".join("-".join(reversed(p.split("-"))) for p in score.split())
+
+
+def draw_news(t: Tournaments, pid: int, start: pd.Timestamp, today: pd.Timestamp, official: set) -> tuple[list[dict], list[dict]]:
+    """Player `pid`'s singles in the draws: his results from `start` that are not among his
+    official ones (`official`: their (tournamentId, opponent) pairs), the latest first; and his
+    matches still to play against a known (licensed) opponent in events not over (and not dated
+    before today: the draw not updated yet), the earliest first (an unknown date last). Each: date (the event's last day, at most today, for a result
+    without one; None for a match to play without one), tournamentId, tournament (name),
+    round (None in pools), opponent (personId, None without licence), name (the draw's); a
+    result also: win, score (his view), walkover."""
+    d = t.draws[_played_by(t.draws, pid) & t.draws["a2"].isna().to_numpy(bool) & t.draws["b2"].isna().to_numpy(bool)]
+    ev = t.events.drop_duplicates("eventId").set_index("eventId")
+    results, upcoming = [], []
+    for _, y in d[d["eventId"].isin(ev.index)].iterrows():
+        e = ev.loc[y["eventId"]]
+        side = "a" if _int(y["a1"]) == pid else "b"
+        other = "b" if side == "a" else "a"
+        tid, oid, winner, score = int(e["tournamentId"]), _int(y[f"{other}1"]), _int(y["winner"]), _str(y["score"])
+        item = {
+            "tournamentId": tid, "tournament": _str(t.tournaments.at[tid, "name"]) if tid in t.tournaments.index else None,
+            "round": int(y["round"]) or None, "opponent": oid, "name": _str(y[f"{other}Name"]),
+        }
+        if winner is not None:
+            date = y["date"] if pd.notna(y["date"]) else e["until"]
+            if pd.notna(date) and min(date, today) >= start and (tid, oid) not in official:
+                results.append({
+                    **item, "date": min(date, today), "win": winner == (1 if side == "a" else 2),
+                    "score": _flipped(score) if side == "b" and score else score, "walkover": bool(_bool(y["walkover"])),
+                })
+        elif score is None and oid is not None and pd.notna(e["until"]) and e["until"] >= today and not y["date"] < today:
+            upcoming.append({**item, "date": y["date"] if pd.notna(y["date"]) else None})
+    results.sort(key=lambda x: x["date"], reverse=True)
+    upcoming.sort(key=lambda x: (x["date"] is None, x["date"] or today, -(x["round"] or 0)))
+    return results, upcoming
+
+
+def _official_pairs(m: pd.DataFrame) -> set:
+    """The (tournamentId, opponent) pairs of result rows of numbered tournaments (their name
+    starts with the tournament's id)."""
+    tid = m["tournamentName"].astype("string").str.extract(r"^(\d+) ", expand=False)
+    return {(int(a), int(b)) for a, b in zip(tid, m["adversaryPersonId"]) if pd.notna(a) and pd.notna(b)}
 
 
 def _age_order(age: str) -> tuple[int, int]:
@@ -1864,7 +1909,7 @@ class App:
                 if {_int(y[f"{other}1"]), _int(y[f"{other}2"])} & self._hidden():  # not shown, as on the Matches tab
                     continue
                 if side == "b" and score:  # from the player's view
-                    score = " ".join("-".join(reversed(p.split("-"))) for p in score.split())
+                    score = _flipped(score)
                 results.append({
                     "round": int(y["round"]),
                     "opponent": self._side(y, other, live),
@@ -2017,35 +2062,58 @@ class App:
             "clubIds": [] if s.clubs is None else sorted({int(c) for c in s.clubs.loc[s.clubs["personId"].eq(pid).to_numpy(bool), "clubId"]}),
         }
 
-    def my_players(self, ids: list[int], since: float | None, me: int | None) -> dict:
+    def my_players(self, ids: list[int], me: int | None) -> dict:
         """The account's player ("me") first, then the favourites in the order they were added:
-        official values → today's, and their results since `since` (the previous visit;
-        FAVOURITES_DAYS ago on the first), the latest first, at most FAVOURITES_MATCHES each."""
+        official values → today's; their results since the Monday of the previous week, the
+        latest first, at most FAVOURITES_MATCHES each: the official ones and those of the draws
+        not (yet) among them ("draw": true); their next matches in the draws against a known
+        opponent. Opponents: category (and rank) on the official list in force, and today's."""
         s = self.s()
-        start = pd.Timestamp(datetime.fromtimestamp(since)).normalize() if since else s.today - pd.Timedelta(days=FAVOURITES_DAYS)
+        t = self.tournaments
+        start = s.today.normalize() - pd.Timedelta(days=s.today.weekday() + 7)
         ids = [pid for pid in ([me] if me is not None else []) + [i for i in ids if i != me] if pid in s.number.index and pid in s.people.index]
         off = self._officials(s, ids)
+        hidden = self._hidden()
+
+        def now(o: dict) -> dict:  # the opponent's category official -> today, as on the Matches tab
+            opp = s.p.loc[s.number[o["id"]]] if o["id"] in s.number.index else None
+            return {**o, "class_official": _str(s.official_class.get(o["id"])), "class_today": None if opp is None or not opp["on_list"] else _str(opp["class"])}
+
         players = []
         for pid in ids:
             r = self._player(s, pid)
-            m = s.matches.iloc[s.match_rows.get(pid, np.array([], int))]
-            m = m[m["date"] >= start]
-            if len(m):
-                m = self._with_categories(s, stats.describe(m), pid)
-            matches = stats.match_list(m)[:FAVOURITES_MATCHES] if len(m) else []
-            for x in matches:  # the opponents' category official -> today, as on the Matches tab
-                o = x["opponent"]
-                opp = s.p.loc[s.number[o["id"]]] if o["id"] in s.number.index else None
-                o["class_official"] = _str(s.official_class.get(o["id"]))
-                o["class_today"] = None if opp is None or not opp["on_list"] else _str(opp["class"])
+            mine = s.matches.iloc[s.match_rows.get(pid, np.array([], int))]
+            m = mine[mine["date"] >= start]
+            official = stats.match_list(self._with_categories(s, stats.describe(m), pid)) if len(m) else []
+            results, upcoming = draw_news(t, pid, start, s.today, _official_pairs(mine))
+            results = [x for x in results if x["opponent"] not in hidden]
+            upcoming = [x for x in upcoming if x["opponent"] not in hidden]
+            opp = self._officials(s, {x["opponent"] for x in results + upcoming if x["opponent"] is not None})
+
+            def person(x: dict) -> dict:
+                o = _official(opp, x["opponent"]) if x["opponent"] is not None else None
+                name = s.people.at[x["opponent"], "name"] if x["opponent"] in s.people.index else x["name"]
+                return {"id": x["opponent"], "name": name, "class": o and o["class"], "rank": o and o["rank"]}
+
+            own = _official(off, pid)
+            drawn = [{
+                "date": x["date"].date().isoformat(), "tournament": x["tournament"], "opponent": person(x),
+                "own": {"class": own and own["class"], "rank": own and own["rank"]}, "score": x["score"] or "",
+                "result": "win" if x["win"] else "loss", "how": "walkover" if x["walkover"] else "normal", "draw": True,
+            } for x in results]
+            matches = sorted(official + drawn, key=lambda x: x["date"], reverse=True)  # stable: official first on a day
             players.append({
                 "id": int(pid),
                 "name": s.people.at[pid, "name"],
                 "me": pid == me,
                 "official": _official(off, pid),
                 "today": values(r) if r["on_list"] else None,
-                "matches": matches,
-                "nMatches": len(m),
+                "matches": [{**x, "opponent": now(x["opponent"])} for x in matches[:FAVOURITES_MATCHES]],
+                "nMatches": len(matches),
+                "next": [{
+                    "date": None if x["date"] is None else x["date"].date().isoformat(),
+                    "tournament": {"id": x["tournamentId"], "name": x["tournament"]}, "round": x["round"], "opponent": now(person(x)),
+                } for x in upcoming],
             })
         return {"since": start.date().isoformat(), "players": players}
 
@@ -2451,9 +2519,9 @@ def create_app(
 
     @api.get("/api/me/players")
     def my_players(request: Request):
-        """The favourites' card ("me" first): official → today and results since the previous visit."""
+        """The favourites' card ("me" first): official → today, this and last week's results, next matches."""
         p = app.accounts.profile(signed_in(request))
-        return app.my_players(p["favourites"], p["since"], p["player"])
+        return app.my_players(p["favourites"], p["player"])
 
     @api.middleware("http")
     async def require_login(request: Request, call_next):

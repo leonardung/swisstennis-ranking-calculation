@@ -362,3 +362,24 @@ def test_open_filters(client):
 def test_entry_fee_is_the_first_amount():
     fees = web.entry_fee(pd.Series(["CHF 70.- / members 60.-", "55,50 CHF", "0", "free", None]))
     assert fees.tolist()[:2] == [70.0, 55.5] and fees.iloc[2:].isna().all()
+
+
+def test_draw_news_results_not_yet_official_and_next_matches(tmp_path):
+    tdir = tmp_path / web.TOURNAMENT_DIR
+    _tables(tdir)
+    m = lambda eid, rnd, a, b, winner, score, date, b2=None: {  # noqa: E731
+        "eventId": eid, "round": rnd, "slot": 0, "a1": a, "a2": None, "b1": b, "b2": b2,
+        "aName": f"P {a}", "bName": f"P {b}", "winner": winner, "walkover": False, "score": score, "date": date,
+    }
+    _write(tdir, "draws", [
+        m(3001, 2, 1, 3, 1, "6-3 6-4", D(-16)),  # already official
+        m(3001, 1, 2, 1, 1, "6-2 3-6 10-8", D(-16)),  # not yet: a loss, his score first
+        m(3001, 3, 1, 4, 1, "6-1 6-1", D(-30)),  # before the start
+        m(3001, 4, 1, 5, None, None, pd.NaT),  # never played, the event is over
+        m(2001, 2, 5, 1, None, None, D(4)),  # next, against 5
+        m(2001, 1, 1, None, None, None, pd.NaT),  # next round: opponent unknown
+        m(2002, 1, 1, 3, None, None, D(3), b2=2),  # doubles
+    ], web.TOURNAMENT_TABLES["draws"])
+    results, upcoming = web.draw_news(web.load_tournaments(tdir), 1, D(-20), TODAY, {(300, 3)})
+    assert [(x["opponent"], x["win"], x["score"], x["round"], x["tournament"]) for x in results] == [(2, False, "2-6 6-3 8-10", 1, "Past Zurich")]
+    assert [(x["opponent"], x["date"], x["tournamentId"], x["round"]) for x in upcoming] == [(5, D(4), 200, 2)]

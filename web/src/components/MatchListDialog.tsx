@@ -111,6 +111,7 @@ export function MatchTable({ matches, h2h = false }: { matches: ListedMatch[]; h
                   )}
                 </span>
                 {m.tournament && <small className="muted match-dialog-tournament" title={m.tournament}>{m.tournament}</small>}
+                {m.draw && <small className="muted match-dialog-tournament">{t("myPlayersFromDraw")}</small>}
               </td>
             )}
             <td className="mono nowrap">{m.score || "–"}</td>
