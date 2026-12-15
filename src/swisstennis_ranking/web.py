@@ -71,8 +71,10 @@ TOURNAMENT_MAX_LIMIT = 200
 # "suggested" order: the weight of the field halves every SUGGESTED_HALF_KM from the player's club
 SUGGESTED_HALF_KM = 50
 # "My favourites" (an account's player and favourites): their results of the previous and the current week
-# (official, then the draws' not yet official), at most FAVOURITES_MATCHES each
+# (official, then the draws' not yet official), at most FAVOURITES_MATCHES each, and their next FAVOURITES_NEXT
+# matches in the draws
 FAVOURITES_MATCHES = 5
+FAVOURITES_NEXT = 2
 # account emails (verify, reset) per visitor (IP) and per address per hour; password and link
 # checks per visitor and per address per hour
 LOGIN_MAILS_PER_HOUR = 5
@@ -2067,7 +2069,7 @@ class App:
         official values → today's; their results since the Monday of the previous week, the
         latest first, at most FAVOURITES_MATCHES each: the official ones and those of the draws
         not (yet) among them ("draw": true); their next matches in the draws against a known
-        opponent. Opponents: category (and rank) on the official list in force, and today's."""
+        opponent, at most FAVOURITES_NEXT. Opponents: category (and rank) on the official list in force, and today's."""
         s = self.s()
         t = self.tournaments
         start = s.today.normalize() - pd.Timedelta(days=s.today.weekday() + 7)
@@ -2113,7 +2115,7 @@ class App:
                 "next": [{
                     "date": None if x["date"] is None else x["date"].date().isoformat(),
                     "tournament": {"id": x["tournamentId"], "name": x["tournament"]}, "round": x["round"], "opponent": now(person(x)),
-                } for x in upcoming],
+                } for x in upcoming[:FAVOURITES_NEXT]],
             })
         return {"since": start.date().isoformat(), "players": players}
 

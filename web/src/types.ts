@@ -648,7 +648,7 @@ export interface MyPlayer {
    * then those of the draws not yet among them */
   matches: ListedMatch[];
   nMatches: number;
-  /** matches still to play in the draws against a known opponent, the earliest first */
+  /** matches still to play in the draws against a known opponent, the earliest first (at most 2) */
   next: NextMatch[];
 }
 
