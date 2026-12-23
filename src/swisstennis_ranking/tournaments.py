@@ -721,6 +721,19 @@ def info_events(info: dict) -> tuple[dict[int, dict], list[dict]]:
     return events, registrations
 
 
+def add_event_info(events: pd.DataFrame, info: dict[int, dict]) -> pd.DataFrame:
+    """`events` with their columns of the REST infos (see info_events), missing for the events of
+    a failed request. Bounds missing upstream: from the REST sort keys, else from the competition
+    label."""
+    if not info:
+        return events
+    events = events.join(pd.DataFrame.from_dict(info, orient="index"), on="eventId")
+    for col, rest_col, pos in (("lowerRankingId", "restLower", 0), ("upperRankingId", "restUpper", 1)):
+        parsed = events["competition"].map(lambda c: parse_bounds(c)[pos], na_action="ignore")
+        events[col] = events[col].fillna(events[rest_col]).fillna(parsed)
+    return events
+
+
 def resolve_licences(client: Client, regs: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
     """Add personId, firstname, lastname: from players.parquet, else from the licence table."""
     known = players.set_index("licenceNumber")[["personId", "firstname", "lastname"]]
@@ -936,12 +949,7 @@ def scrape_tournaments(data_dir: Path, all_: bool = False, draws_days: int = 14)
         event_info |= e
         regs += r
     if len(events):
-        rest = pd.DataFrame.from_dict(event_info, orient="index")
-        events = events.join(rest, on="eventId") if len(rest) else events
-        # bounds missing upstream: from the REST sort keys, else from the competition label
-        for col, rest_col, pos in (("lowerRankingId", "restLower", 0), ("upperRankingId", "restUpper", 1)):
-            parsed = events.get("competition", pd.Series(None, index=events.index)).map(lambda c: parse_bounds(c)[pos])
-            events[col] = events[col].fillna(events.get(rest_col, parsed)).fillna(parsed)
+        events = add_event_info(events, event_info)
     events = _typed(events, EVENTS)
 
     players_path = data_dir / "players.parquet"

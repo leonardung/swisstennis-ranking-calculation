@@ -157,6 +157,24 @@ def test_ranking_bounds():
     assert t.ranking_id(13) == 13 and t.ranking_id(0) is None and t.ranking_id(None) is None
 
 
+def test_event_info_with_a_failed_request():
+    """Event 2's info request failed: its row stays, without info (it used to fail the whole scrape)."""
+    events = pd.DataFrame([{"eventId": i, "tournamentId": i, "matchTypeId": 1, "ageCategoryId": 1,
+                            "lowerRankingId": lower, "upperRankingId": upper}
+                           for i, lower, upper in [(1, None, None), (2, None, None), (3, 7, 5), (4, None, None)]])  # fmt: skip
+    info, _ = t.info_events({"categories": [
+        {"eventId": 1, "competition": "MS A R1/R5"},
+        {"eventId": 3, "competition": "MS R1/R9"},
+        {"eventId": 4, "competition": None, "sort": {"rank": {"lower": 8, "upper": 6}}},
+    ]})  # fmt: skip
+    out = t._typed(t.add_event_info(events, info), t.EVENTS).set_index("eventId")
+    bounds = out[["lowerRankingId", "upperRankingId"]]
+    assert bounds.loc[[1, 3, 4]].to_numpy().tolist() == [[9, 5], [7, 5], [8, 6]]
+    assert bounds.loc[2].isna().all() and pd.isna(out.loc[2, "competition"])
+    # every request failed: the events as they are
+    assert t._typed(t.add_event_info(events, {}), t.EVENTS)["lowerRankingId"].isna().tolist() == [True, True, False, True]
+
+
 def test_purge_needs_half_of_the_known_tournaments():
     assert t.purge_ok(0, 0)
     assert t.purge_ok(10, 5)
