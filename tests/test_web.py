@@ -69,14 +69,15 @@ def test_player_stats_sets_tiebreaks_and_walkovers():
     history = pd.DataFrame({"personId": [1, 2], "date": pd.to_datetime(["2026-04-01"] * 2),
                             "classification": ["R3", "R2"], "rank": [300, 150], "W": [6.5, 7.5]})
     d = stats.player_stats(stats.with_categories(stats.describe(m), history, 1))
-    assert d["matches"] == {"played": 4, "won": 3, "lost": 1, "walkovers_won": 1, "walkovers_lost": 0,
+    assert d["matches"] == {"played": 3, "won": 2, "lost": 1, "walkovers_won": 1, "walkovers_lost": 0,
                             "retired_won": 0, "retired_lost": 0}
     assert d["match_tiebreak"] == {"won": 1, "lost": 0} and d["deciding_set"] == {"won": 0, "lost": 1}
     assert d["tiebreaks"] == {"won": 1, "lost": 1} and d["sets_7_5"] == {"won": 1, "lost": 0}
     assert d["games"] == {"won": 7 + 3 + 6 + 6 + 4 + 6 + 7, "lost": 6 + 6 + 0 + 7 + 6 + 4 + 5}  # no match tiebreak
     assert d["after_first_set"]["lost_first"] == {"played": 0, "won": 0}
-    assert d["by_relation"] == [{"relation": "higher", "won": 3, "lost": 1}]
-    assert d["streak"]["longest_win"] == 2 and d["streak"]["current_type"] == "win"
+    assert d["by_relation"] == [{"relation": "higher", "won": 2, "lost": 1}]
+    assert [(o["won"], o["lost"]) for o in d["opponents"]] == [(2, 1)]
+    assert d["streak"]["longest_win"] == 1 and d["streak"]["current_type"] == "win"
 
 
 def test_player_stats_without_tournament_name_is_valid_json():
@@ -208,8 +209,8 @@ def test_matches_of_a_statistic():
     dates = lambda key, value=None: [r["date"] for r in stats.match_list(stats.matches_of(m, key, value))]  # noqa: E731
     assert dates("tiebreaks") == ["2026-05-02", "2026-05-01"]
     assert dates("bagels") == ["2026-05-02"] and dates("walkovers") == ["2026-05-03"]
-    assert dates("streak", "win") == ["2026-05-04", "2026-05-03"] and dates("streak", "loss") == ["2026-05-02"]
-    assert dates("by_relation", "higher") == dates("matches")
+    assert dates("streak", "win") == ["2026-05-04"] and dates("streak", "loss") == ["2026-05-02"]
+    assert dates("by_relation", "higher") == dates("matches") == ["2026-05-04", "2026-05-02", "2026-05-01"]  # no walkover
     with pytest.raises(KeyError):
         stats.matches_of(m, "nothing")
 
@@ -242,7 +243,7 @@ def test_career_and_ranks_at_the_time():
         ({"class": "R6", "rank": 1200}, {"class": "R5", "rank": 900}),
         ({"class": "R2", "rank": 150}, {"class": "R3", "rank": 300}),
     ]
-    assert (c["matches"], c["won"], c["lost"], c["first_year"], c["last_year"], c["seasons"]) == (4, 3, 1, 2025, 2026, 2)
+    assert (c["matches"], c["won"], c["lost"], c["first_year"], c["last_year"], c["seasons"]) == (3, 2, 1, 2025, 2026, 2)
     # the walkover does not count as a win
     assert [(w["date"], w["opponent"]["rank"]) for w in c["best_wins"]] == [("2026-05-01", 150), ("2025-05-01", 1200)]
     assert [(w["opponent"]["class"], w["date"]) for w in c["first_wins"]] == [("R2", "2026-05-01"), ("R6", "2025-05-01")]

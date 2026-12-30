@@ -125,6 +125,11 @@ def per_match(m: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def played(m: pd.DataFrame) -> pd.DataFrame:
+    """The matches played: all but the walkovers, as in Swiss Tennis's totals (retirements count)."""
+    return m[m["how"] != "walkover"]
+
+
 def _relation(m: pd.DataFrame) -> pd.Series:
     """The opponent's category compared with the player's: higher, same, lower or unknown."""
     rel = pd.Series("unknown", index=m.index)
@@ -164,6 +169,8 @@ def _streak_rows(result: pd.Series, which: str) -> np.ndarray:
 def matches_of(m: pd.DataFrame, key: str, value: str | None = None) -> pd.DataFrame:
     """The matches (of player_stats()'s input) behind one statistic: a per_match() key, a GROUPS
     key and its value, or "streak" and current, win or loss. KeyError for an unknown key."""
+    if key != "walkovers":
+        m = played(m)
     if key == "streak":
         if value not in ("current", "win", "loss"):
             raise KeyError(value)
@@ -230,13 +237,14 @@ def strongest(m: pd.DataFrame, cls: str, rank: str) -> pd.Series | None:
 
 
 def career(m: pd.DataFrame, current: pd.DataFrame | None = None) -> dict:
-    """A player's whole career (describe()d and with_categories()d matches, in date order):
-    matches, competitions, first and last year, the best wins, the first win against each
-    category, the strongest opponent played (not a walkover) by the category then and, with
+    """A player's whole career (describe()d and with_categories()d matches, in date order;
+    walkovers left out): matches, competitions, first and last year, the best wins, the first
+    win against each category, the strongest opponent played by the category then and, with
     `current` (index personId: class, rank, the opponents' standing today), the wins against the
     opponents best ranked today (each once, the latest win; the opponent's standing then in
     `opponent_then`)."""
-    wins = m[(m["result"] == "win") & (m["how"] != "walkover")]
+    m = played(m)
+    wins = m[m["result"] == "win"]
     best = _valued(wins).nlargest(CAREER_BEST_WINS, "value")
 
     def row(r) -> dict:
@@ -250,8 +258,7 @@ def career(m: pd.DataFrame, current: pd.DataFrame | None = None) -> dict:
             "result": r["result"],
         }
 
-    played = m[m["how"] != "walkover"]
-    then = strongest(played, "opp_class", "opp_rank")
+    then = strongest(m, "opp_class", "opp_rank")
     best_now = []
     if current is not None:
         known = wins.dropna(subset=["adversaryPersonId"])
@@ -282,7 +289,10 @@ def career(m: pd.DataFrame, current: pd.DataFrame | None = None) -> dict:
 
 
 def player_stats(m: pd.DataFrame) -> dict:
-    """Statistics of a player's matches (describe()d and with_categories()d, in date order)."""
+    """Statistics of a player's matches (describe()d and with_categories()d, in date order); the
+    walkovers only in their own counts."""
+    walkovers = per_match(m)[["walkovers_won", "walkovers_lost"]].sum()
+    m = played(m)
     c = per_match(m).sum()
 
     def wl(key: str) -> dict:
@@ -294,8 +304,6 @@ def player_stats(m: pd.DataFrame) -> dict:
     def after(key: str) -> dict:
         return {"played": int(c[f"{key}_won"] + c[f"{key}_lost"]), "won": int(c[f"{key}_won"])}
 
-    played = m[m["how"] != "walkover"]
-
     def match_row(r) -> dict:
         return {
             "date": r["date"].date().isoformat(),
@@ -305,7 +313,7 @@ def player_stats(m: pd.DataFrame) -> dict:
             "score": r["score"],
         }
 
-    valued = _valued(played)
+    valued = _valued(m)
     best = valued[valued["result"] == "win"].nlargest(5, "value")
     worst = valued[valued["result"] == "loss"].nsmallest(5, "value")
 
@@ -321,8 +329,8 @@ def player_stats(m: pd.DataFrame) -> dict:
         "matches": {
             "played": len(m),
             **wl("matches"),
-            "walkovers_won": int(c["walkovers_won"]),
-            "walkovers_lost": int(c["walkovers_lost"]),
+            "walkovers_won": int(walkovers["walkovers_won"]),
+            "walkovers_lost": int(walkovers["walkovers_lost"]),
             "retired_won": int(c["retired_won"]),
             "retired_lost": int(c["retired_lost"]),
         },
